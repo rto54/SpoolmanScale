@@ -1,0 +1,14 @@
+services:
+  watchtower3d-gateway:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "7913:7913"
+    env_file: .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # Watchtower on this same machine
+    volumes:
+      - gateway-data:/data
+
+volumes:
+  gateway-data:
