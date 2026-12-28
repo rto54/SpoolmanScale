@@ -16,6 +16,9 @@
 !tools/**
 !test/
 !test/**
+!watchtower3d-gateway/
+!watchtower3d-gateway/**
+**/.env
 !LICENSE
 # Python caches the tools leave behind.
 **/__pycache__/

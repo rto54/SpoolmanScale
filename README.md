@@ -250,6 +250,10 @@ Tips and contacts are just as welcome. Write to [info@spoolmanscale.com](mailto:
 
 ---
 
+## Watchtower 3D (ce fork)
+
+Ce fork ajoute [`watchtower3d-gateway/`](watchtower3d-gateway/README.md) : un petit serveur qui permet à la balance, avec son firmware officiel, d'utiliser les bobines de [Watchtower 3D](https://watchtower3d.com).
+
 ## License
 
 SpoolmanScale is licensed under the [GNU General Public License v3.0 or later](LICENSE). You may use, change and share it, also commercially; whoever distributes a changed version, for example on pre-flashed scales, must publish its source under the same license.
