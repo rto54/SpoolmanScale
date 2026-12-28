@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Lets a SpoolmanScale work with Watchtower 3D.
+"""Relie une SpoolmanScale à Watchtower 3D.
 
-The scale speaks a subset of the Spoolman REST API (SpoolmanScale-Integration,
-Part 1). Watchtower 3D has its own Public API v1. This server stands between
-the two: Watchtower stays the owner of every spool, and what it has no field
-for is kept in a small JSON file (Store). Python standard library only.
+La balance parle une partie de l'API REST de Spoolman (SpoolmanScale-Integration,
+partie 1). Watchtower 3D a sa propre API publique v1. Ce serveur se place entre
+les deux : Watchtower reste propriétaire de chaque bobine, et ce pour quoi il n'a
+pas de champ est gardé dans un petit fichier JSON (Store). Bibliothèque standard
+de Python uniquement.
 """
 from __future__ import annotations
 
@@ -28,17 +29,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 VERSION = "1.0.0"
-SERVER_NAME = "Watchtower 3D"      # shown on the scale, spec 4.1
+SERVER_NAME = "Watchtower 3D"      # affiché sur la balance, spec 4.1
 API_PATH = "/api/public/v1"
-UPSTREAM_TIMEOUT_S = 4.0           # the scale gives a write 5 s
-LIST_CACHE_S = 3.0                 # spares Watchtower's 120 reads a minute
+UPSTREAM_TIMEOUT_S = 4.0           # la balance laisse 5 s à une écriture
+LIST_CACHE_S = 3.0                 # ménage les 120 lectures par minute de Watchtower
 HEALTH_CACHE_S = 20.0
 MAX_BODY_BYTES = 64 * 1024
 MAX_TAG_LENGTH = 64
 DEFAULT_WEIGHT_G = 1000
-# Watchtower's own words for a spool that is no longer in stock.
+# Les mots de Watchtower pour une bobine qui n'est plus en stock.
 ARCHIVED_STATUSES = ("empty", "scrapped")
-BAMBU_CHIP_RECORD_LEN = 16         # its first 8 digits are the UID a reader sees
+BAMBU_CHIP_RECORD_LEN = 16         # ses 8 premiers chiffres sont l'UID vu par un lecteur
 BAMBU_CHIP_UID_LEN = 8
 
 log = logging.getLogger("gateway")
@@ -46,7 +47,7 @@ Json = Dict[str, Any]
 
 
 class ApiError(Exception):
-    """An answer other than 2xx, for the scale."""
+    """Une réponse autre que 2xx, pour la balance."""
 
     def __init__(self, status: int, message: str, headers: Optional[Dict[str, str]] = None, **extra: Any):
         super().__init__(message)
@@ -55,14 +56,14 @@ class ApiError(Exception):
         self.headers = headers or {}
 
 
-# -- small helpers -----------------------------------------------------------
+# -- petits outils -----------------------------------------------------------
 
 def normalise_uid(text: Any) -> str:
     return re.sub(r"[^0-9A-Fa-f]", "", str(text or "")).upper()
 
 
 def uid_or_none(text: Any) -> Optional[str]:
-    """A stored identifier as a UID, None when it is something else."""
+    """Un identifiant enregistré, lu comme UID ; None si c'est autre chose."""
     plain = re.sub(r"[\s:-]", "", str(text or ""))
     return plain.upper() if re.fullmatch(r"[0-9A-Fa-f]+", plain) else None
 
@@ -74,12 +75,12 @@ def number(value: Any) -> Optional[float]:
 
 
 def weight_in(body: Json, key: str) -> Optional[float]:
-    """A weight from a request: None when absent or null, 422 when unusable."""
+    """Un poids reçu : None si absent ou null, 422 si inutilisable."""
     if body.get(key) is None:
         return None
     value = number(body[key])
     if value is None or not 0 <= value <= 100000:
-        raise ApiError(422, f"{key} must be a number from 0 to 100000")
+        raise ApiError(422, f"{key} doit être un nombre de 0 à 100000")
     return value
 
 
@@ -95,18 +96,18 @@ def parse_date(text: str) -> datetime:
     try:
         when = datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
     except ValueError:
-        raise ApiError(422, f"not an ISO 8601 date: {text[:40]}") from None
+        raise ApiError(422, f"pas une date ISO 8601 : {text[:40]}") from None
     return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
 def local_day(when: datetime) -> str:
-    """Watchtower keeps a calendar day and refuses one in the future, so the
-    day is the one of the time zone this server runs in (TZ), not UTC's."""
+    """Watchtower garde un jour de calendrier et refuse un jour futur : on prend
+    donc le jour du fuseau horaire de ce serveur (TZ), pas celui d'UTC."""
     return when.astimezone().strftime("%Y-%m-%d")
 
 
 def decode_extra(value: Any) -> str:
-    """Extra field values travel as JSON-encoded strings (spec 7.1)."""
+    """Les champs extra voyagent en chaînes encodées en JSON (spec 7.1)."""
     if value is None:
         return ""
     try:
@@ -117,16 +118,17 @@ def decode_extra(value: Any) -> str:
 
 
 def rgb(color: Any) -> str:
-    """RRGGBB without the '#', or empty."""
+    """RRGGBB sans le « # », ou vide."""
     text = str(color or "").lstrip("#").upper()
     return text[:6] if re.fullmatch(r"[0-9A-F]{6}([0-9A-F]{2})?", text) else ""
 
 
-# -- what Watchtower has no field for ----------------------------------------
+# -- ce que Watchtower ne stocke pas ----------------------------------------
 
 class Store:
-    """Second and third tags, last use, exact drying time, archive flags, extra
-    fields, and the numeric filament and maker ids the scale needs."""
+    """Deuxième et troisième tags, dernière utilisation, heure exacte de séchage,
+    archivage, champs extra, et les numéros de filament et de fabricant dont la
+    balance a besoin."""
 
     EMPTY: Json = {"next_id": 1, "vendors": {}, "filaments": {}, "spools": {}}
 
@@ -139,7 +141,7 @@ class Store:
         self._saved = json.dumps(self.data, sort_keys=True)
 
     def save(self) -> None:
-        """Atomic, and only when something changed."""
+        """Écriture atomique, et seulement si quelque chose a changé."""
         text = json.dumps(self.data, sort_keys=True)
         if text == self._saved:
             return
@@ -205,7 +207,7 @@ class Watchtower:
             raise self._refusal(err, method, path) from None
         except (OSError, ValueError, KeyError, TypeError) as err:
             log.error("Watchtower %s %s: %s", method, path, err)
-            raise ApiError(503, "Watchtower does not answer") from None
+            raise ApiError(503, "Watchtower ne répond pas") from None
 
     @staticmethod
     def _refusal(err: urllib.error.HTTPError, method: str, path: str) -> ApiError:
@@ -218,10 +220,11 @@ class Watchtower:
         code, text = str(answer.get("error_code", "")), str(answer.get("error", err.reason))
         log.warning("Watchtower %s %s -> %s %s %s", method, path, err.code, code, text)
         if err.code == 429:
-            return ApiError(429, "Watchtower's rate limit", {"Retry-After": err.headers.get("Retry-After", "5")})
+            return ApiError(429, "Limite de requêtes de Watchtower atteinte", {"Retry-After": err.headers.get("Retry-After", "5")})
         if err.code in (401, 403):
-            # Not 401 for the scale: its own key is fine, WATCHTOWER_API_KEY is not.
-            return ApiError(502, f"Watchtower refuses WATCHTOWER_API_KEY: {code} {text}", code=code)
+            # Pas de 401 pour la balance : sa clé est bonne, c'est WATCHTOWER_API_KEY
+            # qui ne l'est pas.
+            return ApiError(502, f"Watchtower refuse WATCHTOWER_API_KEY : {code} {text}", code=code)
         status = {400: 422, 404: 404, 409: 409, 503: 503}.get(err.code, 502)
         return ApiError(status, text, code=code)
 
@@ -260,34 +263,34 @@ class Watchtower:
                     self.call("GET", "/ping")
                     self._healthy = True
                 except ApiError as err:
-                    self._healthy = err.status == 429     # busy is not down
+                    self._healthy = err.status == 429     # occupé n'est pas en panne
                 self._health_until = time.monotonic() + HEALTH_CACHE_S
             if not self._healthy:
-                raise ApiError(503, "Watchtower is unreachable or refuses the key, see the gateway's log")
+                raise ApiError(503, "Watchtower est injoignable ou refuse la clé, voir le journal de la passerelle")
 
 
-# -- translation -------------------------------------------------------------
+# -- traduction -------------------------------------------------------------
 
 def identity_of(raw: Json) -> List[Any]:
-    """What makes two Watchtower spools the same filament for the scale."""
+    """Ce qui fait de deux bobines Watchtower le même filament pour la balance."""
     return [raw.get(key) for key in ("manufacturer", "material_type", "variant", "color", "color_hex", "diameter")]
 
 
 class Inventory:
-    """The Spoolman view of Watchtower's spools."""
+    """Les bobines de Watchtower vues comme celles de Spoolman."""
 
     def __init__(self, watchtower: Watchtower, store: Store):
         self.wt = watchtower
         self.store = store
         self.lock = threading.RLock()
 
-    # filaments and makers
+    # filaments et fabricants
 
     def filament_of(self, raw: Json) -> Json:
         identity = identity_of(raw)
         bound = self.store.peek(raw["id"]).get("filament")
-        # The filament the scale booked the spool under, until somebody edits
-        # the spool in Watchtower into something else.
+        # Le filament sous lequel la balance a créé la bobine, tant que personne
+        # ne change la bobine dans Watchtower.
         if bound and bound["identity"] == identity and str(bound["id"]) in self.store.data["filaments"]:
             return self.store.data["filaments"][str(bound["id"])]
         for filament in self.store.data["filaments"].values():
@@ -318,7 +321,7 @@ class Inventory:
         for raw in self.wt.spools():
             self.filament_of(raw)
 
-    # spools
+    # bobines
 
     def tags_of(self, raw: Json) -> List[str]:
         found = [uid_or_none(raw.get("integration_tag_uid"))]
@@ -327,7 +330,7 @@ class Inventory:
 
     @staticmethod
     def printer_tags(raw: Json) -> List[Optional[str]]:
-        """What a printer's own reader stored; read-only in Watchtower."""
+        """Ce que le lecteur d'une imprimante a enregistré ; en lecture seule."""
         found = [uid_or_none(str(raw.get("rfid_uid") or "").split(":", 1)[-1])]
         for chip in raw.get("rfid_chip_uids") or []:
             found.append(uid_or_none(chip))
@@ -336,8 +339,8 @@ class Inventory:
         return found
 
     def is_archived(self, raw: Json) -> bool:
-        """Watchtower's API cannot set a status, so the scale's archive is a flag
-        here. It holds until the status changes in Watchtower."""
+        """L'API de Watchtower ne peut pas changer un statut : l'archivage fait sur
+        la balance est noté ici, jusqu'à ce que le statut change dans Watchtower."""
         empty = raw.get("status") in ARCHIVED_STATUSES
         flag = self.store.peek(raw["id"]).get("archive")
         if flag and flag["status"] == raw.get("status"):
@@ -354,7 +357,7 @@ class Inventory:
         return f"{day}T00:00:00Z"
 
     def tare(self, raw: Json) -> Optional[float]:
-        """The same order the scale uses, spec 4.4."""
+        """Le même ordre que la balance, spec 4.4."""
         filament = self.filament_of(raw)
         vendor = self.store.data["vendors"].get(str(filament.get("vendor_id")), {})
         for value in (raw.get("tare_weight"), filament.get("spool_weight"), vendor.get("empty_spool_weight")):
@@ -384,27 +387,28 @@ class Inventory:
         hits = [raw for raw in self.wt.spools() if uid and uid in self.tags_of(raw)]
         if active_only:
             hits = [raw for raw in hits if not self.is_archived(raw)]
-        # Two spools can record one chip: the one in use, then in stock, wins.
+        # Deux bobines peuvent porter la même puce : celle en cours d'utilisation
+        # l'emporte, puis celle en stock.
         hits.sort(key=lambda raw: (self.is_archived(raw), raw.get("status") != "in_use", -raw["id"]))
         return hits[0] if hits else None
 
     @staticmethod
     def refuse_pool(raw: Json) -> None:
         if (raw.get("quantity") or 1) > 1:
-            raise ApiError(422, "This is a sealed stock of several spools: open one in Watchtower first")
+            raise ApiError(422, "Stock scellé de plusieurs bobines : ouvrez d'abord une bobine dans Watchtower")
 
-    # writes
+    # écritures
 
     def patch(self, spool_id: int, body: Json) -> Json:
         raw = self.wt.spool(spool_id)
         change = self._weights(raw, body)
         if "location" in body:
-            change["location"] = text_in(body, "location")   # null keeps the value in Watchtower
+            change["location"] = text_in(body, "location")   # null ne vide pas le champ
         if body.get("price") is not None:
             change["cost"] = weight_in(body, "price")
         extra = body.get("extra") or {}
         if not isinstance(extra, dict):
-            raise ApiError(422, "extra must be an object")
+            raise ApiError(422, "extra doit être un objet")
         extra = {str(key): decode_extra(value) for key, value in extra.items()}
         dried = extra.pop("last_dried", None)
         if dried is not None:
@@ -415,7 +419,7 @@ class Inventory:
         if change:
             self.refuse_pool(raw)
             raw = self.wt.patch(spool_id, change)
-        # Only after Watchtower took its part.
+        # Seulement une fois que Watchtower a accepté sa part.
         kept = self.store.spool(spool_id)
         if dried is not None:
             kept["last_dried"] = dried
@@ -437,7 +441,7 @@ class Inventory:
         if initial:
             change["initial_weight"] = initial
         if "spool_weight" in body:
-            change["tare_weight"] = weight_in(body, "spool_weight") or None    # Watchtower takes no 0
+            change["tare_weight"] = weight_in(body, "spool_weight") or None    # Watchtower refuse 0
         remaining = weight_in(body, "remaining_weight")
         if remaining is not None:
             full = initial or number(raw.get("initial_weight"))
@@ -447,12 +451,12 @@ class Inventory:
     def measure(self, spool_id: int, body: Json) -> Json:
         gross = weight_in(body, "weight")
         if gross is None:
-            raise ApiError(422, "weight is missing")
+            raise ApiError(422, "weight est absent")
         raw = self.wt.spool(spool_id)
         self.refuse_pool(raw)
         tare = self.tare(raw)
         if tare is None:
-            raise ApiError(409, "The empty weight of this spool is not known")
+            raise ApiError(409, "Le poids à vide de cette bobine n'est pas connu")
         net = max(0, gross - tare)
         change: Json = {"remaining_weight": net}
         if net > (number(raw.get("initial_weight")) or 0):
@@ -463,17 +467,17 @@ class Inventory:
 
     def link_tag(self, spool_id: int, uid: str) -> Json:
         if not uid or len(uid) > MAX_TAG_LENGTH:
-            raise ApiError(422, "uid is missing or too long")
+            raise ApiError(422, "uid est absent ou trop long")
         self.wt.forget_list()
         owner = self.find_tag(uid)
         if owner and owner["id"] != spool_id:
-            raise ApiError(409, f"Tag {uid} is already linked to spool {owner['id']}.", spool_id=owner["id"])
+            raise ApiError(409, f"Le tag {uid} est déjà associé à la bobine {owner['id']}.", spool_id=owner["id"])
         raw = self.wt.spool(spool_id)
         if uid in self.tags_of(raw):
             return self.view(raw)
         self.refuse_pool(raw)
-        # Watchtower holds one tag per spool. A Bambu spool has three: two chips
-        # and the tray UUID. The further ones are kept here.
+        # Watchtower garde un tag par bobine. Une bobine Bambu en a trois : deux
+        # puces et l'UUID du plateau. Les suivants sont gardés ici.
         if not raw.get("integration_tag_uid"):
             raw = self.wt.patch(spool_id, {"integration_tag_uid": uid})
         else:
@@ -483,21 +487,21 @@ class Inventory:
     def unlink_tag(self, spool_id: int, uid: str) -> Json:
         raw = self.wt.spool(spool_id)
         if uid not in self.tags_of(raw):
-            raise ApiError(404, f"Tag {uid} is not on spool {spool_id}")
+            raise ApiError(404, f"Le tag {uid} n'est pas sur la bobine {spool_id}")
         others = [tag for tag in self.store.peek(spool_id).get("tags", []) if tag != uid]
         if uid_or_none(raw.get("integration_tag_uid")) == uid:
             raw = self.wt.patch(spool_id, {"integration_tag_uid": others.pop(0) if others else None})
         self.store.spool(spool_id)["tags"] = others
         if uid in self.tags_of(raw):
-            raise ApiError(409, "This tag was read by a printer; Watchtower does not let it be removed")
+            raise ApiError(409, "Ce tag a été lu par une imprimante ; Watchtower ne permet pas de le retirer")
         return self.view(raw)
 
-    # creating, spec 6.5
+    # création, spec 6.5
 
     def create_vendor(self, body: Json) -> Json:
         name = text_in(body, "name")
         if not name:
-            raise ApiError(422, "name is missing")
+            raise ApiError(422, "name est absent")
         vendor = self.store.vendor(name)
         if weight_in(body, "empty_spool_weight") is not None:
             vendor["empty_spool_weight"] = body["empty_spool_weight"]
@@ -505,9 +509,9 @@ class Inventory:
 
     def create_filament(self, body: Json) -> Json:
         if not text_in(body, "material"):
-            raise ApiError(422, "material is missing")
+            raise ApiError(422, "material est absent")
         if body.get("vendor_id") is not None and str(body["vendor_id"]) not in self.store.data["vendors"]:
-            raise ApiError(404, "No such vendor")
+            raise ApiError(404, "Fabricant inconnu")
         taken = ("name", "vendor_id", "material", "density", "diameter", "color_hex", "multi_color_hexes",
                  "multi_color_direction", "weight", "spool_weight", "article_number", "external_id",
                  "settings_extruder_temp", "settings_bed_temp")
@@ -519,7 +523,7 @@ class Inventory:
     def patch_filament(self, filament_id: str, body: Json) -> Json:
         filament = self.store.data["filaments"].get(filament_id)
         if not filament:
-            raise ApiError(404, "No such filament")
+            raise ApiError(404, "Filament inconnu")
         if "spool_weight" in body:
             filament["spool_weight"] = weight_in(body, "spool_weight")
         if isinstance(body.get("extra"), dict):
@@ -529,7 +533,7 @@ class Inventory:
     def patch_vendor(self, vendor_id: str, body: Json) -> Json:
         vendor = self.store.data["vendors"].get(vendor_id)
         if not vendor:
-            raise ApiError(404, "No such vendor")
+            raise ApiError(404, "Fabricant inconnu")
         if "empty_spool_weight" in body:
             vendor["empty_spool_weight"] = weight_in(body, "empty_spool_weight")
         return vendor
@@ -537,7 +541,7 @@ class Inventory:
     def create_spool(self, body: Json) -> Json:
         filament = self.store.data["filaments"].get(str(body.get("filament_id")))
         if not filament:
-            raise ApiError(404, "No such filament")
+            raise ApiError(404, "Filament inconnu")
         order = self._spool_order(filament)
         for ours, theirs in (("initial_weight", "initial_weight"), ("spool_weight", "tare_weight")):
             if weight_in(body, ours):
@@ -554,14 +558,14 @@ class Inventory:
         return self.view(raw)
 
     def _spool_order(self, filament: Json) -> Json:
-        """A filament as Watchtower's POST /spools wants it."""
+        """Un filament tel que l'attend POST /spools de Watchtower."""
         identity = filament.get("identity")
         color = rgb(filament.get("color_hex") or str(filament.get("multi_color_hexes") or "").split(",")[0])
         order: Json = {"material_type": filament["material"],
                        "initial_weight": number(filament.get("weight")) or DEFAULT_WEIGHT_G}
-        if identity:     # known from a spool in Watchtower: the same words again
+        if identity:     # vient d'une bobine de Watchtower : on reprend les mêmes mots
             order["variant"], order["color"] = identity[2], identity[3]
-        order["color"] = order.get("color") or filament.get("name") or (f"#{color}" if color else "Unknown")
+        order["color"] = order.get("color") or filament.get("name") or (f"#{color}" if color else "Inconnue")
         diameter = number(filament.get("diameter")) or 1.75
         order["diameter"] = 1.75 if diameter < 2.3 else 2.85
         vendor = self.store.data["vendors"].get(str(filament.get("vendor_id")), {})
@@ -586,7 +590,7 @@ def unquoted(value: str) -> str:
 
 
 class Routes:
-    """One method per endpoint; TABLE maps method and path to it."""
+    """Une méthode par point d'accès ; TABLE relie verbe et chemin à chacune."""
 
     def __init__(self, inventory: Inventory):
         self.inv = inventory
@@ -648,7 +652,7 @@ class Routes:
         return [{"key": key, "name": key, "field_type": "text"} for key in sorted(keys)]
 
     def filament_fields(self, _q: Query, _b: Json) -> Any:
-        return [{"key": "drying", "name": "Drying", "field_type": "text"}]
+        return [{"key": "drying", "name": "Séchage", "field_type": "text"}]
 
     def create_field(self, q: Query, _b: Json, key: str) -> Any:
         fields = self.inv.store.data.setdefault("fields", [])
@@ -657,7 +661,7 @@ class Routes:
         return self.fields(q, {})
 
     def create_filament_field(self, q: Query, _b: Json, _key: str) -> Any:
-        return self.filament_fields(q, {})     # any key is taken as it comes
+        return self.filament_fields(q, {})     # toute clé est acceptée telle quelle
 
     def locations(self, _q: Query, _b: Json) -> Any:
         return sorted({raw["location"].strip() for raw in self.inv.wt.spools() if (raw.get("location") or "").strip()})
@@ -728,13 +732,13 @@ class Routes:
                 finally:
                     self.inv.store.save()
             return result if isinstance(result, tuple) else (result, {})
-        raise ApiError(404, "Not part of this gateway")
+        raise ApiError(404, "Non géré par cette passerelle")
 
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = f"SpoolmanScaleWatchtower3D/{VERSION}"
-    timeout = 120                  # the scale keeps its connection for the 30 s poll
+    timeout = 120                  # la balance garde sa connexion pour son contrôle toutes les 30 s
     routes: Routes
     key: str
     page_url: str
@@ -758,16 +762,16 @@ class Handler(BaseHTTPRequestHandler):
         length = self.headers.get("Content-Length", "0")
         if not length.isdigit() or int(length) > MAX_BODY_BYTES:
             self.close_connection = True
-            raise ApiError(413, "Body too large")
+            raise ApiError(413, "Corps trop volumineux")
         text = self.rfile.read(int(length))
         if not text:
             return {}
         try:
             body = json.loads(text)
         except ValueError:
-            raise ApiError(400, "Body is not JSON") from None
+            raise ApiError(400, "Le corps n'est pas du JSON") from None
         if not isinstance(body, dict):
-            raise ApiError(400, "Body is not a JSON object")
+            raise ApiError(400, "Le corps n'est pas un objet JSON")
         return body
 
     def _send(self, status: int, body: Any, headers: Dict[str, str]) -> None:
@@ -785,16 +789,16 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = self._body()
             if self.command == "GET" and re.fullmatch(r"/(spool|filament)/show/\d+", url.path):
-                self._send(302, {}, {"Location": self.page_url})      # QR codes on labels
+                self._send(302, {}, {"Location": self.page_url})      # QR codes des étiquettes
                 return
             if not url.path.startswith("/api/v1/"):
-                raise ApiError(404, "SpoolmanScale gateway for Watchtower 3D")
+                raise ApiError(404, "Passerelle SpoolmanScale pour Watchtower 3D")
             path = url.path[len("/api/v1/"):]
-            if self.command == "GET" and path == "health":     # no key, no lock
+            if self.command == "GET" and path == "health":     # sans clé ni verrou
                 self._send(200, self.routes.health({}, {}), {})
                 return
             if not self._authorised():
-                raise ApiError(401, "Wrong or missing GATEWAY_KEY")
+                raise ApiError(401, "GATEWAY_KEY fausse ou absente")
             query = dict(urllib.parse.parse_qsl(url.query, keep_blank_values=True))
             result, headers = self.routes.answer(self.command, path, query, body)
             self._send(200, result, headers)
@@ -804,7 +808,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
         except Exception:
             log.exception("%s %s", self.command, url.path)
-            self._send(500, {"message": "Error in the gateway, see its log"}, {})
+            self._send(500, {"message": "Erreur dans la passerelle, voir son journal"}, {})
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _handle
 
@@ -823,10 +827,10 @@ def main() -> int:
     env = {name: os.environ.get(name, "").strip() for name in ("WATCHTOWER_URL", "WATCHTOWER_API_KEY", "GATEWAY_KEY")}
     missing = [name for name, value in env.items() if not value]
     if missing:
-        log.error("Not set: %s", ", ".join(missing))
+        log.error("Non renseigné : %s", ", ".join(missing))
         return 2
     if not env["WATCHTOWER_URL"].startswith(("http://", "https://")):
-        log.error("WATCHTOWER_URL must start with http:// or https://")
+        log.error("WATCHTOWER_URL doit commencer par http:// ou https://")
         return 2
     verify = os.environ.get("WATCHTOWER_VERIFY_TLS", "true").lower() != "false"
     watchtower = Watchtower(env["WATCHTOWER_URL"], env["WATCHTOWER_API_KEY"], verify)
@@ -836,10 +840,10 @@ def main() -> int:
     server = make_server(("0.0.0.0", port), inventory, env["GATEWAY_KEY"], page_url)
     try:
         watchtower.check_health()
-        log.info("Watchtower answers at %s", env["WATCHTOWER_URL"])
+        log.info("Watchtower répond à l'adresse %s", env["WATCHTOWER_URL"])
     except ApiError as err:
-        log.warning("%s (the gateway keeps trying)", err)
-    log.info("Gateway %s listens on port %s", VERSION, port)
+        log.warning("%s (la passerelle continue d'essayer)", err)
+    log.info("Passerelle %s à l'écoute sur le port %s", VERSION, port)
     server.serve_forever()
     return 0
 

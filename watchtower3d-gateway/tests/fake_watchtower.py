@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""A stand-in for Watchtower 3D's spool API, written from its published
-OpenAPI document (Public API 1.8.0). It is not Watchtower: it shows that the
-gateway keeps to that document, not how the real program behaves.
+"""Un faux Watchtower 3D : son API des bobines, écrite d'après une copie de son
+document OpenAPI (API publique 1.8.0). Ce n'est pas Watchtower : il montre que la
+passerelle respecte ce document, pas comment se comporte le vrai programme.
 
-Run it alone to try the gateway without Watchtower:
-    python3 tests/fake_watchtower.py 8080      (key: wt_test)
+À lancer seul pour essayer la passerelle sans Watchtower :
+    python3 tests/fake_watchtower.py 8080      (clé : wt_test)
 """
 import json
 import re
@@ -53,7 +53,7 @@ class Fake(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), Handler)
         self.spools = {s["id"]: s for s in (demo_spools() if spools is None else spools)}
         self.calls = []
-        self.refuse = None      # (status, code, headers) for every request
+        self.refuse = None      # (statut, code, en-têtes) pour toute requête
 
     @property
     def url(self):
@@ -62,26 +62,26 @@ class Fake(ThreadingHTTPServer):
     def check_values(self, body, allowed):
         for key, value in body.items():
             if key not in allowed:
-                raise Refused(400, "VALIDATION", f"{key} is not accepted")
+                raise Refused(400, "VALIDATION", f"{key} n'est pas accepté")
             if key in ("tare_weight", "initial_weight") and value is not None and not 0 < value <= 100000:
-                raise Refused(400, "VALIDATION", f"{key} is out of range")
+                raise Refused(400, "VALIDATION", f"{key} est hors limites")
             if key in ("remaining_weight", "gross_weight", "initial_weight") and value is None:
-                raise Refused(400, "VALIDATION", f"{key} is not a number")
+                raise Refused(400, "VALIDATION", f"{key} n'est pas un nombre")
             if key == "color_hex" and value and not re.fullmatch("#[0-9A-Fa-f]{6}", value):
                 raise Refused(400, "VALIDATION", "color_hex")
             if key == "diameter" and value not in (1.75, 2.85):
                 raise Refused(400, "VALIDATION", "diameter")
             if key == "last_dried" and value and date.fromisoformat(value) > date.today():
-                raise Refused(400, "VALIDATION", "last_dried lies in the future")
+                raise Refused(400, "VALIDATION", "last_dried est dans le futur")
 
     def check_tag(self, tag, own_id=None):
         for spool in self.spools.values():
             if tag and spool["integration_tag_uid"] == tag and spool["id"] != own_id:
-                raise Refused(409, "TAG_IN_USE", f"Spool {spool['id']} carries this tag")
+                raise Refused(409, "TAG_IN_USE", f"La bobine {spool['id']} porte ce tag")
 
     def patch(self, spool, body):
         if not body:
-            raise Refused(400, "VALIDATION", "empty body")
+            raise Refused(400, "VALIDATION", "corps vide")
         self.check_values(body, PATCH_KEYS)
         self.check_tag(body.get("integration_tag_uid"), spool["id"])
         for key, value in body.items():
@@ -92,7 +92,7 @@ class Fake(ThreadingHTTPServer):
     def add(self, body):
         self.check_values(body, CREATE_KEYS)
         if not body.get("material_type") or not body.get("color"):
-            raise Refused(400, "VALIDATION", "material_type and color are required")
+            raise Refused(400, "VALIDATION", "material_type et color sont obligatoires")
         self.check_tag(body.get("integration_tag_uid"))
         spool = make_spool(max(self.spools, default=0) + 1, manufacturer=None, color_hex=None, density=None)
         spool.update(body)
@@ -132,7 +132,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def route(self, path, body):
         if self.headers.get("X-API-Key") != KEY:
-            raise Refused(401, "UNAUTHENTICATED", "no such key")
+            raise Refused(401, "UNAUTHENTICATED", "clé inconnue")
         spools = self.server.spools
         if path == "/api/public/v1/ping":
             return 200, {"pong": True, "api_version": "v1"}
@@ -142,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
             return 200, {"spools": list(spools.values()), "total_spools": len(spools), "total_weight_grams": 0}
         match = re.fullmatch(r"/api/public/v1/spools/(\d+)", path)
         if not match or int(match[1]) not in spools:
-            raise Refused(404, "NOT_FOUND", "no such spool")
+            raise Refused(404, "NOT_FOUND", "bobine inconnue")
         spool = spools[int(match[1])]
         return 200, self.server.patch(spool, body) if self.command == "PATCH" else spool
 
@@ -151,5 +151,5 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     server = Fake(int(sys.argv[1]) if len(sys.argv) > 1 else 8080)
-    print(f"Fake Watchtower on {server.url}, key {KEY}", flush=True)
+    print(f"Faux Watchtower sur {server.url}, clé {KEY}", flush=True)
     server.serve_forever()

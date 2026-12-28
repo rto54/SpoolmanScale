@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""python3 tests/test_gateway.py - real HTTP against tests/fake_watchtower.py."""
+"""python3 tests/test_gateway.py - vraies requêtes HTTP vers tests/fake_watchtower.py."""
 import json
 import os
 import sys
@@ -114,7 +114,7 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual((self.scan(TAG.lower()), self.scan(TAG_2), self.scan("04FF")), (1, 1, None))
         status, body = self.ask("POST", "spool/2/tag", {"uid": TAG_2})
         self.assertEqual((status, body["spool_id"]), (409, 1))
-        # The second tag moves up into Watchtower's one slot.
+        # Le deuxième tag prend la place unique de Watchtower.
         self.ok("DELETE", f"spool/1/tag/{TAG_PLAIN}")
         self.assertEqual((self.scan(TAG), self.scan(TAG_2)), (None, 1))
         self.assertEqual(self.fake.spools[1]["integration_tag_uid"], gateway.normalise_uid(TAG_2))
@@ -141,7 +141,7 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(len(self.ok("GET", "spool?allow_archived=true")), 5)
         self.assertFalse(self.ok("PATCH", "spool/4", {"archived": False, "remaining_weight": 540})["archived"])
         self.assertEqual(active(), [2, 3, 4, 5])
-        self.fake.spools[1]["status"] = "in_use"            # taken up again in Watchtower
+        self.fake.spools[1]["status"] = "in_use"            # reprise dans Watchtower
         self.assertFalse(self.ok("GET", "spool/1")["archived"])
 
     def test_dried_location_price_extra(self):
@@ -152,7 +152,7 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(json.loads(spool["extra"]["nfc_id"]), "AB")
         self.assertNotIn("location", spool)
         self.assertEqual((self.fake.spools[1]["last_dried"], self.fake.spools[1]["cost"]), ("2026-10-01", 18.0))
-        self.fake.spools[1]["last_dried"] = "2026-11-05"    # changed in Watchtower: that one counts
+        self.fake.spools[1]["last_dried"] = "2026-11-05"    # changé dans Watchtower : c'est lui qui compte
         self.assertEqual(json.loads(self.ok("GET", "spool/1")["extra"]["last_dried"]), "2026-11-05T00:00:00Z")
         spool = self.ok("PATCH", "spool/1", {"extra": {"last_dried": '""', "nfc_id": '""'}})
         self.assertEqual(spool["extra"], {})
@@ -191,7 +191,7 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(self.ask("GET", "spool/1")[0], 429)
         self.assertEqual(self.headers["Retry-After"], "7")
         self.assertEqual(self.ask("GET", "health")[0], 200)
-        self.fake.refuse = (401, "UNAUTHENTICATED", {})      # not the scale's key
+        self.fake.refuse = (401, "UNAUTHENTICATED", {})      # pas la clé de la balance
         self.assertEqual(self.ask("GET", "spool/1")[0], 502)
 
     def test_failed_write_changes_nothing_here(self):

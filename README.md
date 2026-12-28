@@ -250,9 +250,9 @@ Tips and contacts are just as welcome. Write to [info@spoolmanscale.com](mailto:
 
 ---
 
-## Watchtower 3D (this fork)
+## Watchtower 3D (ce fork)
 
-This fork adds [`watchtower3d-gateway/`](watchtower3d-gateway/README.md): a small server that lets the scale, on its official firmware, work with the spools in [Watchtower 3D](https://watchtower3d.com).
+Ce fork ajoute [`watchtower3d-gateway/`](watchtower3d-gateway/README.md) : un petit serveur qui permet à la balance, avec son firmware officiel, d'utiliser les bobines de [Watchtower 3D](https://watchtower3d.com).
 
 ## License
 

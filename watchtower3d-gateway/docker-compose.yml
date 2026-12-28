@@ -6,7 +6,7 @@ services:
       - "7913:7913"
     env_file: .env
     extra_hosts:
-      - "host.docker.internal:host-gateway"   # Watchtower on this same machine
+      - "host.docker.internal:host-gateway"   # Watchtower sur cette même machine
     volumes:
       - gateway-data:/data
 
